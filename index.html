@@ -1,0 +1,622 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>貼圖裁切 + 去背 + 白邊工具</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans TC', sans-serif;
+      background: #f5f5f0;
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      padding: 2rem 1rem;
+      color: #1a1a1a;
+    }
+
+    .container {
+      background: #fff;
+      border-radius: 16px;
+      border: 1px solid #e5e5e0;
+      padding: 2rem;
+      width: 100%;
+      max-width: 720px;
+      height: fit-content;
+    }
+
+    h1 {
+      font-size: 20px;
+      font-weight: 600;
+      margin-bottom: 0.35rem;
+      color: #111;
+    }
+    .sub {
+      font-size: 13px;
+      color: #666;
+      margin-bottom: 1.75rem;
+      line-height: 1.5;
+    }
+
+    /* Drop Zone */
+    .drop-zone {
+      border: 1.5px dashed #bbb;
+      border-radius: 12px;
+      padding: 2.5rem 1.5rem;
+      text-align: center;
+      background: #fafaf8;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+      margin-bottom: 1.25rem;
+    }
+    .drop-zone:hover, .drop-zone.drag-over {
+      background: #f0f4ff;
+      border-color: #4a7cf7;
+    }
+    .drop-icon { font-size: 36px; margin-bottom: 0.6rem; }
+    .drop-label { font-size: 14px; color: #555; }
+    .drop-label strong { color: #111; font-weight: 600; }
+    .drop-hint { font-size: 11px; color: #999; margin-top: 4px; }
+    #file-input { display: none; }
+
+    /* Orig preview */
+    .orig-preview {
+      border: 1px solid #e5e5e0;
+      border-radius: 10px;
+      overflow: hidden;
+      margin-bottom: 1.25rem;
+      max-height: 200px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #f5f5f0;
+    }
+    .orig-preview img { max-width: 100%; max-height: 200px; object-fit: contain; display: block; }
+
+    /* Section headers */
+    .section-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: #888;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      margin: 1.25rem 0 0.6rem;
+    }
+
+    /* Controls grid */
+    .controls {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-bottom: 0.25rem;
+    }
+    .ctrl-group { display: flex; flex-direction: column; gap: 4px; }
+    .ctrl-group label { font-size: 12px; color: #666; }
+    .ctrl-group input[type=number] {
+      padding: 7px 10px;
+      border-radius: 8px;
+      border: 1px solid #ddd;
+      background: #fff;
+      color: #111;
+      font-size: 13px;
+      width: 100%;
+      transition: border-color 0.15s;
+    }
+    .ctrl-group input[type=number]:focus { outline: none; border-color: #4a7cf7; }
+
+    /* Slider rows */
+    .slider-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 0.6rem;
+    }
+    .slider-row label { font-size: 12px; color: #666; white-space: nowrap; min-width: 80px; }
+    .slider-row input[type=range] {
+      flex: 1;
+      accent-color: #4a7cf7;
+    }
+    .slider-row .val {
+      font-size: 12px;
+      min-width: 36px;
+      color: #111;
+      font-weight: 600;
+      text-align: right;
+    }
+
+    /* Toggle */
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 0.75rem;
+    }
+    .toggle-row > label.txt { font-size: 13px; color: #333; cursor: pointer; }
+    .toggle {
+      position: relative;
+      width: 38px;
+      height: 22px;
+      flex-shrink: 0;
+    }
+    .toggle input { opacity: 0; width: 0; height: 0; }
+    .toggle-track {
+      position: absolute;
+      inset: 0;
+      background: #ccc;
+      border-radius: 22px;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+    .toggle-track::before {
+      content: '';
+      position: absolute;
+      width: 16px; height: 16px;
+      left: 3px; top: 3px;
+      background: white;
+      border-radius: 50%;
+      transition: transform 0.2s;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+    }
+    .toggle input:checked + .toggle-track { background: #4a7cf7; }
+    .toggle input:checked + .toggle-track::before { transform: translateX(16px); }
+
+    #border-options { transition: opacity 0.2s; }
+    #border-options.disabled { opacity: 0.35; pointer-events: none; }
+
+    /* Color input */
+    input[type=color] {
+      width: 44px; height: 28px;
+      padding: 2px 3px;
+      border-radius: 6px;
+      border: 1px solid #ddd;
+      cursor: pointer;
+      background: #fff;
+    }
+
+    /* Process button */
+    .proc-wrap { margin-top: 1.25rem; }
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 10px 22px;
+      border-radius: 9px;
+      border: none;
+      background: #4a7cf7;
+      color: #fff;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s, transform 0.1s;
+    }
+    .btn-primary:hover { background: #3a6ce0; }
+    .btn-primary:active { transform: scale(0.98); }
+    .btn-primary:disabled { background: #aaa; cursor: not-allowed; transform: none; }
+
+    .btn-secondary {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 9px 18px;
+      border-radius: 9px;
+      border: 1px solid #ddd;
+      background: #fff;
+      color: #333;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+    .btn-secondary:hover { background: #f5f5f0; }
+    .btn-secondary:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    /* Results */
+    .results-section { margin-top: 2rem; }
+    .results-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 0.75rem;
+    }
+    .results-header span { font-size: 15px; font-weight: 600; color: #111; }
+    .badge {
+      font-size: 11px;
+      background: #eef2ff;
+      color: #4a7cf7;
+      padding: 3px 9px;
+      border-radius: 20px;
+      font-weight: 600;
+    }
+
+    #preview-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+    }
+    .sticker-thumb {
+      border: 1px solid #e5e5e0;
+      border-radius: 10px;
+      overflow: hidden;
+      aspect-ratio: 1;
+      background: repeating-conic-gradient(#ddd 0% 25%, #fff 0% 50%) 0 0 / 12px 12px;
+      position: relative;
+      cursor: pointer;
+      transition: transform 0.12s, box-shadow 0.12s;
+    }
+    .sticker-thumb:hover {
+      transform: scale(1.05);
+      box-shadow: 0 4px 12px rgba(74,124,247,0.25);
+      border-color: #4a7cf7;
+    }
+    .sticker-thumb canvas { width: 100%; height: 100%; display: block; }
+    .sticker-thumb .num {
+      position: absolute; top: 4px; left: 4px;
+      font-size: 10px; color: #fff;
+      background: rgba(0,0,0,0.5);
+      border-radius: 4px; padding: 1px 5px;
+      font-weight: 600;
+    }
+    .dl-hint {
+      font-size: 11px;
+      color: #999;
+      text-align: center;
+      margin-top: 6px;
+      margin-bottom: 0.75rem;
+    }
+
+    .action-row {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-top: 0.75rem;
+    }
+
+    .status {
+      font-size: 13px;
+      color: #666;
+      margin-top: 0.75rem;
+      min-height: 20px;
+      line-height: 1.5;
+    }
+    .status.ok { color: #2a9d5c; }
+    .status.err { color: #d94040; }
+
+    /* Responsive */
+    @media (max-width: 480px) {
+      .container { padding: 1.25rem; }
+      .controls { grid-template-columns: 1fr; }
+      #preview-grid { grid-template-columns: repeat(3, 1fr); }
+    }
+  </style>
+</head>
+<body>
+<div class="container">
+  <h1>🎨 貼圖裁切 + 去背 + 白邊工具</h1>
+  <p class="sub">上傳 4×4 貼圖圖集，自動裁成 16 張、去除白色背景，並沿邊緣加上白色描邊。<br>點擊縮圖可個別下載，或一次打包 ZIP。</p>
+
+  <div class="drop-zone" id="drop-zone">
+    <div class="drop-icon">🖼️</div>
+    <div class="drop-label"><strong>點擊選擇圖片</strong>，或將圖片拖曳至此</div>
+    <div class="drop-hint">支援 PNG / JPG / WEBP</div>
+    <input type="file" id="file-input" accept="image/*">
+  </div>
+
+  <div id="orig-wrap" style="display:none;" class="orig-preview">
+    <img id="orig-img" alt="原始圖片預覽">
+  </div>
+
+  <!-- 裁切設定 -->
+  <div class="section-label">裁切設定</div>
+  <div class="controls">
+    <div class="ctrl-group">
+      <label>欄數（Columns）</label>
+      <input type="number" id="cols" value="4" min="1" max="8">
+    </div>
+    <div class="ctrl-group">
+      <label>列數（Rows）</label>
+      <input type="number" id="rows" value="4" min="1" max="8">
+    </div>
+    <div class="ctrl-group">
+      <label>邊距修剪 px（每邊）</label>
+      <input type="number" id="padding" value="6" min="0" max="50">
+    </div>
+    <div class="ctrl-group">
+      <label>輸出尺寸 px</label>
+      <input type="number" id="outsize" value="512" min="64" max="1024" step="64">
+    </div>
+  </div>
+
+  <!-- 去背設定 -->
+  <div class="section-label">去背設定</div>
+  <div class="slider-row">
+    <label>去背容差</label>
+    <input type="range" id="thresh" min="5" max="80" value="30" step="1">
+    <span class="val" id="thresh-val">30</span>
+  </div>
+
+  <!-- 白邊設定 -->
+  <div class="section-label">描邊設定</div>
+  <div class="toggle-row">
+    <label class="toggle">
+      <input type="checkbox" id="border-toggle" checked>
+      <span class="toggle-track"></span>
+    </label>
+    <label class="txt" for="border-toggle">加上描邊</label>
+  </div>
+  <div id="border-options">
+    <div class="slider-row">
+      <label>描邊寬度</label>
+      <input type="range" id="border-size" min="1" max="30" value="6" step="1">
+      <span class="val" id="border-val">6 px</span>
+    </div>
+    <div class="slider-row">
+      <label>描邊顏色</label>
+      <input type="color" id="border-color" value="#ffffff">
+      <span style="font-size:12px;color:#888;margin-left:4px;">預設白色</span>
+    </div>
+  </div>
+
+  <div class="proc-wrap">
+    <button class="btn-primary" id="proc-btn" disabled>✂️ 開始裁切 + 去背</button>
+  </div>
+
+  <!-- Results -->
+  <div class="results-section" id="results-section" style="display:none;">
+    <div class="results-header">
+      <span>裁切結果</span>
+      <span class="badge" id="count-badge">16 張</span>
+    </div>
+    <div class="dl-hint">👆 點擊縮圖可個別下載單張 PNG</div>
+    <div id="preview-grid"></div>
+    <div class="action-row">
+      <button class="btn-primary" id="dl-all-btn">⬇ 全部下載 ZIP</button>
+    </div>
+    <div class="status" id="status"></div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script>
+  const dropZone = document.getElementById('drop-zone');
+  const fileInput = document.getElementById('file-input');
+  const procBtn = document.getElementById('proc-btn');
+  const resultsSection = document.getElementById('results-section');
+  const previewGrid = document.getElementById('preview-grid');
+  const statusEl = document.getElementById('status');
+  const threshInput = document.getElementById('thresh');
+  const threshValEl = document.getElementById('thresh-val');
+  const origWrap = document.getElementById('orig-wrap');
+  const origImg = document.getElementById('orig-img');
+  const borderToggle = document.getElementById('border-toggle');
+  const borderOptions = document.getElementById('border-options');
+  const borderSizeInput = document.getElementById('border-size');
+  const borderValEl = document.getElementById('border-val');
+  const borderColorInput = document.getElementById('border-color');
+
+  let loadedImage = null;
+  let croppedCanvases = [];
+
+  threshInput.addEventListener('input', () => { threshValEl.textContent = threshInput.value; });
+  borderSizeInput.addEventListener('input', () => { borderValEl.textContent = borderSizeInput.value + ' px'; });
+  borderToggle.addEventListener('change', () => {
+    borderOptions.classList.toggle('disabled', !borderToggle.checked);
+  });
+
+  dropZone.addEventListener('click', () => fileInput.click());
+  dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('drag-over'); });
+  dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drag-over'));
+  dropZone.addEventListener('drop', e => {
+    e.preventDefault();
+    dropZone.classList.remove('drag-over');
+    handleFile(e.dataTransfer.files[0]);
+  });
+  fileInput.addEventListener('change', () => handleFile(fileInput.files[0]));
+
+  function handleFile(file) {
+    if (!file || !file.type.startsWith('image/')) return;
+    const url = URL.createObjectURL(file);
+    origImg.src = url;
+    origWrap.style.display = 'flex';
+    const img = new Image();
+    img.onload = () => {
+      loadedImage = img;
+      procBtn.disabled = false;
+      statusEl.textContent = `已載入：${img.width} × ${img.height} px`;
+      statusEl.className = 'status ok';
+    };
+    img.src = url;
+  }
+
+  procBtn.addEventListener('click', processImage);
+
+  function removeBackground(canvas, threshold) {
+    const ctx = canvas.getContext('2d');
+    const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const data = imgData.data;
+    const w = canvas.width, h = canvas.height;
+
+    function isWhiteLike(i) {
+      return data[i] > 255 - threshold && data[i+1] > 255 - threshold && data[i+2] > 255 - threshold;
+    }
+
+    const visited = new Uint8Array(w * h);
+    const queue = [];
+
+    function enqueue(x, y) {
+      if (x < 0 || x >= w || y < 0 || y >= h) return;
+      const pos = y * w + x;
+      if (visited[pos]) return;
+      if (!isWhiteLike(pos * 4)) return;
+      visited[pos] = 1;
+      queue.push(pos);
+    }
+
+    for (let x = 0; x < w; x++) { enqueue(x, 0); enqueue(x, h - 1); }
+    for (let y = 0; y < h; y++) { enqueue(0, y); enqueue(w - 1, y); }
+
+    let qi = 0;
+    while (qi < queue.length) {
+      const pos = queue[qi++];
+      data[pos * 4 + 3] = 0;
+      const x = pos % w, y = Math.floor(pos / w);
+      enqueue(x + 1, y); enqueue(x - 1, y); enqueue(x, y + 1); enqueue(x, y - 1);
+    }
+
+    ctx.putImageData(imgData, 0, 0);
+  }
+
+  function addOutline(canvas, borderPx, colorHex) {
+    const w = canvas.width, h = canvas.height;
+    const r = parseInt(colorHex.slice(1, 3), 16);
+    const g = parseInt(colorHex.slice(3, 5), 16);
+    const b = parseInt(colorHex.slice(5, 7), 16);
+
+    const ctx = canvas.getContext('2d');
+    const orig = ctx.getImageData(0, 0, w, h);
+    const src = orig.data;
+
+    const alpha = new Uint8Array(w * h);
+    for (let i = 0; i < w * h; i++) {
+      alpha[i] = src[i * 4 + 3] > 10 ? 1 : 0;
+    }
+
+    const out = ctx.createImageData(w, h);
+    const od = out.data;
+    od.set(src);
+
+    const r2 = borderPx * borderPx;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const pos = y * w + x;
+        if (alpha[pos]) continue;
+        const x0 = Math.max(0, x - borderPx), x1 = Math.min(w - 1, x + borderPx);
+        const y0 = Math.max(0, y - borderPx), y1 = Math.min(h - 1, y + borderPx);
+        let found = false;
+        outer: for (let ny = y0; ny <= y1; ny++) {
+          for (let nx = x0; nx <= x1; nx++) {
+            const dx = nx - x, dy = ny - y;
+            if (dx * dx + dy * dy <= r2 && alpha[ny * w + nx]) { found = true; break outer; }
+          }
+        }
+        if (found) {
+          const i = pos * 4;
+          od[i] = r; od[i + 1] = g; od[i + 2] = b; od[i + 3] = 255;
+        }
+      }
+    }
+    ctx.putImageData(out, 0, 0);
+  }
+
+  function processImage() {
+    if (!loadedImage) return;
+    const cols = parseInt(document.getElementById('cols').value) || 4;
+    const rows = parseInt(document.getElementById('rows').value) || 4;
+    const pad = parseInt(document.getElementById('padding').value) || 0;
+    const outSize = parseInt(document.getElementById('outsize').value) || 512;
+    const thresh = parseInt(threshInput.value);
+    const doBorder = borderToggle.checked;
+    const borderPx = parseInt(borderSizeInput.value);
+    const borderColor = borderColorInput.value;
+
+    const srcW = loadedImage.width;
+    const srcH = loadedImage.height;
+    const cellW = Math.floor(srcW / cols);
+    const cellH = Math.floor(srcH / rows);
+
+    croppedCanvases = [];
+    previewGrid.innerHTML = '';
+    statusEl.textContent = '處理中，請稍候...';
+    statusEl.className = 'status';
+
+    const src = document.createElement('canvas');
+    src.width = srcW; src.height = srcH;
+    src.getContext('2d').drawImage(loadedImage, 0, 0);
+
+    let idx = 0;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const x = c * cellW + pad;
+        const y = r * cellH + pad;
+        const w = cellW - pad * 2;
+        const h = cellH - pad * 2;
+
+        const cell = document.createElement('canvas');
+        cell.width = w; cell.height = h;
+        cell.getContext('2d').drawImage(src, x, y, w, h, 0, 0, w, h);
+        removeBackground(cell, thresh);
+
+        const out = document.createElement('canvas');
+        out.width = outSize; out.height = outSize;
+        const octx = out.getContext('2d');
+        octx.clearRect(0, 0, outSize, outSize);
+        const scale = Math.min(outSize / w, outSize / h);
+        const dw = w * scale, dh = h * scale;
+        octx.drawImage(cell, (outSize - dw) / 2, (outSize - dh) / 2, dw, dh);
+
+        if (doBorder) addOutline(out, borderPx, borderColor);
+
+        croppedCanvases.push(out);
+
+        const thumb = document.createElement('div');
+        thumb.className = 'sticker-thumb';
+        const mini = document.createElement('canvas');
+        mini.width = 120; mini.height = 120;
+        mini.getContext('2d').drawImage(out, 0, 0, outSize, outSize, 0, 0, 120, 120);
+        const numEl = document.createElement('div');
+        numEl.className = 'num';
+        numEl.textContent = idx + 1;
+        thumb.appendChild(mini);
+        thumb.appendChild(numEl);
+        const capturedIdx = idx;
+        thumb.addEventListener('click', () => downloadSingle(capturedIdx));
+        previewGrid.appendChild(thumb);
+        idx++;
+      }
+    }
+
+    document.getElementById('count-badge').textContent = `${idx} 張`;
+    resultsSection.style.display = 'block';
+    statusEl.textContent = `✅ 完成！共裁切 ${idx} 張。點擊縮圖個別下載，或使用下方按鈕打包 ZIP。`;
+    statusEl.className = 'status ok';
+    resultsSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function downloadSingle(idx) {
+    croppedCanvases[idx].toBlob(blob => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `sticker_${String(idx + 1).padStart(2, '0')}.png`;
+      a.click();
+    }, 'image/png');
+  }
+
+  document.getElementById('dl-all-btn').addEventListener('click', async () => {
+    const btn = document.getElementById('dl-all-btn');
+    btn.disabled = true;
+    btn.textContent = '⏳ 壓縮中...';
+    statusEl.textContent = '正在打包 ZIP，請稍候...';
+    statusEl.className = 'status';
+
+    const zip = new JSZip();
+    await Promise.all(croppedCanvases.map((c, i) =>
+      new Promise(res => c.toBlob(blob => {
+        zip.file(`sticker_${String(i + 1).padStart(2, '0')}.png`, blob);
+        res();
+      }, 'image/png'))
+    ));
+    const blob = await zip.generateAsync({ type: 'blob' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'stickers.zip';
+    a.click();
+
+    btn.disabled = false;
+    btn.textContent = '⬇ 全部下載 ZIP';
+    statusEl.textContent = '✅ ZIP 下載完成！';
+    statusEl.className = 'status ok';
+  });
+</script>
+</body>
+</html>
